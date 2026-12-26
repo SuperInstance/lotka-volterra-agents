@@ -1,9 +1,9 @@
 //! Stability analysis for Lotka-Volterra equilibria.
 
-use crate::interaction_matrix::{ComplexEigenvalue, InteractionMatrix};
-use crate::lv_system::LVSystem;
 use crate::equilibrium::EquilibriumFinder;
 use crate::error::MAX_SPECIES;
+use crate::interaction_matrix::{ComplexEigenvalue, InteractionMatrix};
+use crate::lv_system::LVSystem;
 
 /// Report on the stability of an equilibrium point.
 #[derive(Clone, Debug)]
@@ -47,8 +47,8 @@ impl StabilityAnalyzer {
                 .sum();
 
             // Diagonal: r_i * (1 - C/K) - r_i * N_i * alpha_ii / K_i
-            jac[i * n + i] = r_i * (1.0 - competition / k_i)
-                - r_i * n_i * system.interactions.get(i, i) / k_i;
+            jac[i * n + i] =
+                r_i * (1.0 - competition / k_i) - r_i * n_i * system.interactions.get(i, i) / k_i;
 
             // Off-diagonal: -r_i * N_i * alpha_ij / K_i
             for j in 0..n {
@@ -88,7 +88,11 @@ impl StabilityAnalyzer {
 
         let dominant = eigenvalues
             .iter()
-            .max_by(|a, b| a.real.partial_cmp(&b.real).unwrap_or(std::cmp::Ordering::Equal))
+            .max_by(|a, b| {
+                a.real
+                    .partial_cmp(&b.real)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .cloned()
             .unwrap_or(ComplexEigenvalue {
                 real: f64::NAN,
@@ -124,7 +128,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let report = StabilityAnalyzer::analyze(&sys);
         assert!(report.is_stable);
         assert!(report.stability_margin > 0.0);
@@ -145,7 +150,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let jac = StabilityAnalyzer::jacobian(&sys, &[100.0]);
         // At K, J = r * (1 - 1) - r * K * 1 / K = -r = -1
         assert!((jac.get(0, 0) - (-1.0)).abs() < 1e-10);
@@ -167,7 +173,8 @@ mod tests {
             vec![2.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let report = StabilityAnalyzer::analyze(&sys);
         // J at K = -r = -2, so margin = 2
         assert!((report.stability_margin - 2.0).abs() < 1e-6);

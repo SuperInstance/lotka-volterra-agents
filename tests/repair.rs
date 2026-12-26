@@ -11,7 +11,9 @@ fn eigenvalues_of_similar_matrices() {
     let mut x = 1u64;
     for case in 0..500 {
         let n = 3 + (rnd(&mut x) * 4.0) as usize;
-        let want: Vec<f64> = (0..n).map(|i| i as f64 * 1.5 - 4.0 + rnd(&mut x) * 0.5).collect();
+        let want: Vec<f64> = (0..n)
+            .map(|i| i as f64 * 1.5 - 4.0 + rnd(&mut x) * 0.5)
+            .collect();
         for symmetric in [true, false] {
             let mut a = vec![0.0; n * n];
             for i in 0..n {
@@ -42,10 +44,18 @@ fn eigenvalues_of_similar_matrices() {
                     }
                 }
             }
-            let mut got: Vec<f64> = InteractionMatrix::from_slice(n, &a).unwrap().eigenvalues().iter().map(|e| e.real).collect();
+            let mut got: Vec<f64> = InteractionMatrix::from_slice(n, &a)
+                .unwrap()
+                .eigenvalues()
+                .iter()
+                .map(|e| e.real)
+                .collect();
             got.sort_by(f64::total_cmp);
             for (g, w) in got.iter().zip(&want) {
-                assert!((g - w).abs() < 1e-6, "case {case} symmetric {symmetric}: {got:?} {want:?}");
+                assert!(
+                    (g - w).abs() < 1e-6,
+                    "case {case} symmetric {symmetric}: {got:?} {want:?}"
+                );
             }
         }
     }
@@ -54,11 +64,22 @@ fn eigenvalues_of_similar_matrices() {
 #[test]
 fn unstable_cycle_is_not_reported_stable() {
     // Coexistence at (1,1,1); eigenvalues -(1 + a w + b w^2), real part +0.2.
-    let m = InteractionMatrix::from_2d(&[vec![1.0, 4.0, 0.0], vec![0.0, 1.0, 4.0], vec![4.0, 0.0, 1.0]]).unwrap();
+    let m = InteractionMatrix::from_2d(&[
+        vec![1.0, 4.0, 0.0],
+        vec![0.0, 1.0, 4.0],
+        vec![4.0, 0.0, 1.0],
+    ])
+    .unwrap();
     let s = LVSystem::new(vec![1.0; 3], vec![5.0; 3], m).unwrap();
     let r = StabilityAnalyzer::analyze(&s);
     assert!(!r.is_stable, "{:?}", r.eigenvalues);
-    assert!(r.eigenvalues.iter().any(|e| (e.real - 0.2).abs() < 1e-9 && e.imag.abs() > 0.5), "{:?}", r.eigenvalues);
+    assert!(
+        r.eigenvalues
+            .iter()
+            .any(|e| (e.real - 0.2).abs() < 1e-9 && e.imag.abs() > 0.5),
+        "{:?}",
+        r.eigenvalues
+    );
 }
 
 #[test]

@@ -53,11 +53,7 @@ impl LVSystem {
     }
 
     /// Create a 2-species system with standard competition coefficients.
-    pub fn two_species(
-        r1: f64, r2: f64,
-        k1: f64, k2: f64,
-        alpha_12: f64, alpha_21: f64,
-    ) -> Self {
+    pub fn two_species(r1: f64, r2: f64, k1: f64, k2: f64, alpha_12: f64, alpha_21: f64) -> Self {
         Self {
             growth_rates: vec![r1, r2],
             carrying_capacities: vec![k1, k2],
@@ -154,7 +150,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let derivs = sys.derivatives(&[100.0]);
         assert!(derivs[0].abs() < 1e-10);
     }
@@ -165,7 +162,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let derivs = sys.derivatives(&[50.0]);
         assert!(derivs[0] > 0.0); // should be growing
     }
@@ -184,7 +182,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let p = vec![10.0];
         let p_new = sys.step_rk4(&p, 0.1);
         assert!(p_new[0] > 10.0); // should grow
@@ -197,7 +196,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let p = vec![10.0];
         let p_new = sys.step_euler(&p, 0.1);
         assert!(p_new[0] > 10.0);

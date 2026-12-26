@@ -141,11 +141,7 @@ mod tests {
     #[test]
     fn test_phase_portrait_from_initial_conditions() {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 0.5, 0.5);
-        let ics = vec![
-            vec![10.0, 10.0],
-            vec![50.0, 50.0],
-            vec![90.0, 90.0],
-        ];
+        let ics = vec![vec![10.0, 10.0], vec![50.0, 50.0], vec![90.0, 90.0]];
         let portrait = PhasePortrait::from_initial_conditions(&sys, &ics, 50.0, 0.01).unwrap();
         assert_eq!(portrait.num_trajectories(), 3);
     }
@@ -167,12 +163,10 @@ mod tests {
             vec![1.0, 0.2, 0.1],
             vec![0.1, 1.0, 0.2],
             vec![0.2, 0.1, 1.0],
-        ]).unwrap();
-        let sys = LVSystem::new(
-            vec![1.0, 1.0, 1.0],
-            vec![100.0, 100.0, 100.0],
-            interactions,
-        ).unwrap();
+        ])
+        .unwrap();
+        let sys =
+            LVSystem::new(vec![1.0, 1.0, 1.0], vec![100.0, 100.0, 100.0], interactions).unwrap();
         let portrait = PhasePortrait::from_grid(&sys, 2, 100.0, 50.0, 0.1).unwrap();
         assert!(portrait.num_trajectories() > 0);
     }

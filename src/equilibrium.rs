@@ -139,10 +139,7 @@ impl EquilibriumFinder {
     ///
     /// N1* = (K1 - alpha_12 * K2) / (1 - alpha_12 * alpha_21)
     /// N2* = (K2 - alpha_21 * K1) / (1 - alpha_12 * alpha_21)
-    pub fn two_species_equilibrium(
-        k1: f64, k2: f64,
-        alpha_12: f64, alpha_21: f64,
-    ) -> (f64, f64) {
+    pub fn two_species_equilibrium(k1: f64, k2: f64, alpha_12: f64, alpha_21: f64) -> (f64, f64) {
         let det = 1.0 - alpha_12 * alpha_21;
         if det.abs() < 1e-14 {
             return (f64::NAN, f64::NAN);
@@ -164,7 +161,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let result = EquilibriumFinder::find_coexistence(&sys);
         assert!((result.populations[0] - 100.0).abs() < 1e-6);
         assert!(result.feasible);
@@ -221,12 +219,10 @@ mod tests {
             vec![1.0, 0.2, 0.1],
             vec![0.2, 1.0, 0.3],
             vec![0.1, 0.3, 1.0],
-        ]).unwrap();
-        let sys = LVSystem::new(
-            vec![1.0, 1.0, 1.0],
-            vec![100.0, 100.0, 100.0],
-            interactions,
-        ).unwrap();
+        ])
+        .unwrap();
+        let sys =
+            LVSystem::new(vec![1.0, 1.0, 1.0], vec![100.0, 100.0, 100.0], interactions).unwrap();
         let result = EquilibriumFinder::find_coexistence(&sys);
         assert!(result.feasible);
         assert!(result.verified);

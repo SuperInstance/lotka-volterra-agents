@@ -158,8 +158,8 @@ impl Timeseries {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interaction_matrix::InteractionMatrix;
     use crate::equilibrium::EquilibriumFinder;
+    use crate::interaction_matrix::InteractionMatrix;
 
     #[test]
     fn test_single_species_converges() {
@@ -167,7 +167,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let ts = Timeseries::new(0.01);
         let final_pops = ts.final_populations(&sys, &[10.0], 50.0).unwrap();
         assert!((final_pops[0] - 100.0).abs() < 1.0);
@@ -216,7 +217,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let ts = Timeseries::new(0.1);
         let points = ts.simulate(&sys, &[10.0], 20.0).unwrap();
         // Starting below K, should monotonically increase (for logistic growth)

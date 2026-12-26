@@ -229,10 +229,7 @@ mod tests {
 
     #[test]
     fn test_eigenvalues_2x2_general() {
-        let m = InteractionMatrix::from_2d(&[
-            vec![2.0, 1.0],
-            vec![1.0, 3.0],
-        ]).unwrap();
+        let m = InteractionMatrix::from_2d(&[vec![2.0, 1.0], vec![1.0, 3.0]]).unwrap();
         let eigs = m.eigenvalues();
         // Eigenvalues of [[2,1],[1,3]]: trace=5, det=5, disc=5
         // (5 ± sqrt(5))/2 ≈ 3.618, 1.382
@@ -244,10 +241,7 @@ mod tests {
     #[test]
     fn test_eigenvalues_complex() {
         // Matrix with complex eigenvalues: [[0, -1], [1, 0]]
-        let m = InteractionMatrix::from_2d(&[
-            vec![0.0, -1.0],
-            vec![1.0, 0.0],
-        ]).unwrap();
+        let m = InteractionMatrix::from_2d(&[vec![0.0, -1.0], vec![1.0, 0.0]]).unwrap();
         let eigs = m.eigenvalues();
         // Eigenvalues are ±i
         assert!(eigs[0].imag.abs() > 0.5); // has imaginary part
@@ -255,10 +249,7 @@ mod tests {
 
     #[test]
     fn test_mul_vec() {
-        let m = InteractionMatrix::from_2d(&[
-            vec![1.0, 2.0],
-            vec![3.0, 4.0],
-        ]).unwrap();
+        let m = InteractionMatrix::from_2d(&[vec![1.0, 2.0], vec![3.0, 4.0]]).unwrap();
         let v = vec![1.0, 1.0];
         let result = m.mul_vec(&v);
         assert!((result[0] - 3.0).abs() < 1e-10);
@@ -267,16 +258,10 @@ mod tests {
 
     #[test]
     fn test_positive_definite() {
-        let m = InteractionMatrix::from_2d(&[
-            vec![2.0, 1.0],
-            vec![1.0, 2.0],
-        ]).unwrap();
+        let m = InteractionMatrix::from_2d(&[vec![2.0, 1.0], vec![1.0, 2.0]]).unwrap();
         assert!(m.is_positive_definite());
 
-        let m2 = InteractionMatrix::from_2d(&[
-            vec![-1.0, 0.0],
-            vec![0.0, -1.0],
-        ]).unwrap();
+        let m2 = InteractionMatrix::from_2d(&[vec![-1.0, 0.0], vec![0.0, -1.0]]).unwrap();
         assert!(!m2.is_positive_definite());
     }
 

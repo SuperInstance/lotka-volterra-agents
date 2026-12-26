@@ -1,9 +1,9 @@
 //! Perturbation testing and resilience scoring.
 
-use crate::lv_system::LVSystem;
-use crate::timeseries::Timeseries;
 use crate::equilibrium::EquilibriumFinder;
 use crate::error::LvError;
+use crate::lv_system::LVSystem;
+use crate::timeseries::Timeseries;
 
 /// Result of a perturbation test.
 #[derive(Clone, Debug)]
@@ -155,7 +155,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let test = PerturbationTest::new(0.2);
         let result = test.run(&sys).unwrap();
         assert!(result.recovered_successfully);
@@ -198,7 +199,8 @@ mod tests {
             vec![1.0],
             vec![100.0],
             InteractionMatrix::identity(1).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let test = PerturbationTest::default();
         let result = test.run_custom(&sys, &[10.0]).unwrap();
         assert!(result.recovered_successfully);

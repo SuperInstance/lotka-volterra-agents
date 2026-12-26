@@ -69,6 +69,8 @@ In competitive markets, reinforcement learning strategy pools, or multi-agent en
 ```rust
 use lotka_volterra_agents::*;
 
+# fn main() -> Result<(), LvError> {
+
 // Create a 2-species competitive system
 let system = LVSystem::two_species(
     1.0, 1.0,   // growth rates
@@ -88,31 +90,35 @@ assert!(stability.is_stable);
 
 // Simulate dynamics
 let ts = Timeseries::new(0.01);
-let final_pops = ts.final_populations(&system, &[10.0, 20.0], 100.0);
+let final_pops = ts.final_populations(&system, &[10.0, 20.0], 100.0)?;
 assert!((final_pops[0] - 100.0 / 1.5).abs() < 1.0);
 
 // Test resilience
 let perturbation = PerturbationTest::new(0.1);
-let result = perturbation.run(&system);
+let result = perturbation.run(&system)?;
 assert!(result.recovered_successfully);
 
 // Phase portrait
-let portrait = PhasePortrait::from_grid(&system, 5, 100.0, 50.0, 0.01);
+let portrait = PhasePortrait::from_grid(&system, 5, 100.0, 50.0, 0.01)?;
 assert!(portrait.all_converge(1.0));
+# Ok(())
+# }
 ```
 
 ## Design Principles
 
 - **Pure Rust**, no unsafe code, minimal dependencies
-- **Numerically robust**: Gaussian elimination with partial pivoting, RK4 integration
+- **Numerics**: Gaussian elimination with partial pivoting, fixed-step RK4, shifted QR eigenvalues
+- **Refuses what it cannot compute**: bad input or a diverging run is an `LvError`; at most 256 species and 10 million values per call
+- **Linear stability only**: `is_stable` is about small pushes near the coexistence point, not about every starting point
 - **Zero-dep**: No external crates needed for core functionality
-- **Well-tested**: 45 tests covering edge cases, known analytical results, and numerical convergence
+- **Tested** against known analytical results and matrices with chosen eigenvalues
 
 ## Installation
 
 ```toml
 [dependencies]
-lotka-volterra-agents = "0.1"
+lotka-volterra-agents = "0.2"
 ```
 
 ## License

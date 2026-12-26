@@ -9,7 +9,9 @@
 
 mod interaction_matrix;
 mod lv_system;
+mod eigen;
 mod equilibrium;
+mod error;
 mod stability;
 mod perturbation;
 mod timeseries;
@@ -17,8 +19,13 @@ mod phase_portrait;
 
 pub use interaction_matrix::InteractionMatrix;
 pub use lv_system::LVSystem;
+pub use error::{LvError, MAX_SPECIES, MAX_VALUES};
 pub use equilibrium::{EquilibriumFinder, EquilibriumResult};
 pub use stability::{StabilityAnalyzer, StabilityReport};
 pub use perturbation::{PerturbationTest, PerturbationResult};
 pub use timeseries::{Timeseries, TimeseriesPoint};
 pub use phase_portrait::PhasePortrait;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

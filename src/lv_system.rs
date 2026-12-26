@@ -1,5 +1,6 @@
 //! The core Lotka-Volterra system definition.
 
+use crate::error::{LvError, MAX_SPECIES};
 use crate::interaction_matrix::InteractionMatrix;
 
 /// A Lotka-Volterra competition system with N species.
@@ -29,15 +30,26 @@ impl LVSystem {
         growth_rates: Vec<f64>,
         carrying_capacities: Vec<f64>,
         interactions: InteractionMatrix,
-    ) -> Self {
+    ) -> Result<Self, LvError> {
         let n = growth_rates.len();
-        assert_eq!(carrying_capacities.len(), n, "Dimension mismatch: carrying_capacities");
-        assert_eq!(interactions.n(), n, "Dimension mismatch: interactions matrix");
-        Self {
+        let system = Self {
             growth_rates,
             carrying_capacities,
             interactions,
+        };
+        if n > MAX_SPECIES {
+            return Err(LvError::TooLarge);
         }
+        if !system.sizes_match() {
+            return Err(LvError::Dimension);
+        }
+        Ok(system)
+    }
+
+    /// The fields are public, so their sizes can be changed after `new`.
+    pub(crate) fn sizes_match(&self) -> bool {
+        let n = self.growth_rates.len();
+        self.carrying_capacities.len() == n && self.interactions.n() == n
     }
 
     /// Create a 2-species system with standard competition coefficients.
@@ -60,7 +72,9 @@ impl LVSystem {
 
     /// Compute the growth rates dN/dt at given populations.
     pub fn derivatives(&self, populations: &[f64]) -> Vec<f64> {
-        assert_eq!(populations.len(), self.n(), "Population vector dimension mismatch");
+        if populations.len() != self.n() || !self.sizes_match() {
+            return vec![f64::NAN; self.n()];
+        }
         (0..self.n())
             .map(|i| {
                 let competition: f64 = (0..self.n())
@@ -74,9 +88,14 @@ impl LVSystem {
     }
 
     /// Step the system forward by dt using RK4 integration.
+    /// One Runge-Kutta step. A component is NaN when the step is too long for
+    /// it (it would reach zero or below), which is not the same as extinction.
     pub fn step_rk4(&self, populations: &[f64], dt: f64) -> Vec<f64> {
         let n = self.n();
 
+        if populations.len() != n {
+            return vec![f64::NAN; n];
+        }
         let k1 = self.derivatives(populations);
 
         let p2: Vec<f64> = (0..n).map(|i| populations[i] + 0.5 * dt * k1[i]).collect();
@@ -91,7 +110,7 @@ impl LVSystem {
         (0..n)
             .map(|i| {
                 let dp = (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 6.0;
-                (populations[i] + dt * dp).max(0.0) // populations can't go negative
+                checked(populations[i], populations[i] + dt * dp)
             })
             .collect()
     }
@@ -99,9 +118,20 @@ impl LVSystem {
     /// Step forward using Euler method (less accurate, faster).
     pub fn step_euler(&self, populations: &[f64], dt: f64) -> Vec<f64> {
         let derivs = self.derivatives(populations);
+        if populations.len() != self.n() {
+            return derivs;
+        }
         (0..self.n())
-            .map(|i| (populations[i] + dt * derivs[i]).max(0.0))
+            .map(|i| checked(populations[i], populations[i] + dt * derivs[i]))
             .collect()
+    }
+}
+
+fn checked(before: f64, after: f64) -> f64 {
+    if after > 0.0 || (before == 0.0 && after == 0.0) {
+        after
+    } else {
+        f64::NAN
     }
 }
 
@@ -123,8 +153,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let derivs = sys.derivatives(&[100.0]);
         assert!(derivs[0].abs() < 1e-10);
     }
@@ -134,8 +164,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let derivs = sys.derivatives(&[50.0]);
         assert!(derivs[0] > 0.0); // should be growing
     }
@@ -153,8 +183,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let p = vec![10.0];
         let p_new = sys.step_rk4(&p, 0.1);
         assert!(p_new[0] > 10.0); // should grow
@@ -166,8 +196,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let p = vec![10.0];
         let p_new = sys.step_euler(&p, 0.1);
         assert!(p_new[0] > 10.0);
@@ -178,7 +208,7 @@ mod tests {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 5.0, 5.0);
         // Strong competition with very different pops
         let p_new = sys.step_rk4(&[1.0, 200.0], 10.0);
-        assert!(p_new[0] >= 0.0);
-        assert!(p_new[1] >= 0.0);
+        // Never negative, and a step this long is "not known", not extinction.
+        assert!(p_new.iter().all(|p| p.is_nan() || *p > 0.0));
     }
 }

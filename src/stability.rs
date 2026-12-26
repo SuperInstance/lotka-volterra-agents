@@ -3,6 +3,7 @@
 use crate::interaction_matrix::{ComplexEigenvalue, InteractionMatrix};
 use crate::lv_system::LVSystem;
 use crate::equilibrium::EquilibriumFinder;
+use crate::error::MAX_SPECIES;
 
 /// Report on the stability of an equilibrium point.
 #[derive(Clone, Debug)]
@@ -31,6 +32,9 @@ impl StabilityAnalyzer {
     /// J_ij = -r_i * N_i * alpha_ij / K_i   (i != j)
     pub fn jacobian(system: &LVSystem, populations: &[f64]) -> InteractionMatrix {
         let n = system.n();
+        if !system.sizes_match() || populations.len() != n || n > MAX_SPECIES {
+            return InteractionMatrix::empty();
+        }
         let mut jac = vec![0.0; n * n];
 
         for i in 0..n {
@@ -54,7 +58,7 @@ impl StabilityAnalyzer {
             }
         }
 
-        InteractionMatrix::from_slice(n, &jac)
+        InteractionMatrix::from_slice(n, &jac).unwrap_or_else(|_| InteractionMatrix::empty())
     }
 
     /// Perform full stability analysis at the coexistence equilibrium.
@@ -63,7 +67,7 @@ impl StabilityAnalyzer {
 
         if !eq_result.feasible {
             return StabilityReport {
-                jacobian: InteractionMatrix::identity(0),
+                jacobian: InteractionMatrix::empty(),
                 eigenvalues: vec![],
                 is_stable: false,
                 dominant_eigenvalue: ComplexEigenvalue {
@@ -91,7 +95,12 @@ impl StabilityAnalyzer {
                 imag: 0.0,
             });
 
-        let is_stable = eigenvalues.iter().all(|e| e.real < 0.0);
+        // A real part within rounding of zero is not shown to be negative.
+        let size = eigenvalues
+            .iter()
+            .fold(0.0_f64, |m, e| m.max(e.magnitude()));
+        let is_stable =
+            !eigenvalues.is_empty() && eigenvalues.iter().all(|e| e.real < -1e-10 * size);
         let stability_margin = -dominant.real;
 
         StabilityReport {
@@ -114,8 +123,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let report = StabilityAnalyzer::analyze(&sys);
         assert!(report.is_stable);
         assert!(report.stability_margin > 0.0);
@@ -135,8 +144,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let jac = StabilityAnalyzer::jacobian(&sys, &[100.0]);
         // At K, J = r * (1 - 1) - r * K * 1 / K = -r = -1
         assert!((jac.get(0, 0) - (-1.0)).abs() < 1e-10);
@@ -157,8 +166,8 @@ mod tests {
         let sys = LVSystem::new(
             vec![2.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        ).unwrap();
         let report = StabilityAnalyzer::analyze(&sys);
         // J at K = -r = -2, so margin = 2
         assert!((report.stability_margin - 2.0).abs() < 1e-6);

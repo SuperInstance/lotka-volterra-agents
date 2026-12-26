@@ -1,5 +1,6 @@
 //! Interaction matrix for competitive Lotka-Volterra systems.
 
+use crate::error::{LvError, MAX_SPECIES};
 use std::fmt;
 
 /// Square interaction (competition) matrix for N species.
@@ -15,44 +16,51 @@ pub struct InteractionMatrix {
 
 impl InteractionMatrix {
     /// Create an N×N identity interaction matrix (no interspecific competition).
-    pub fn identity(n: usize) -> Self {
+    /// The identity matrix; `n` is at most [`MAX_SPECIES`].
+    pub fn identity(n: usize) -> Result<Self, LvError> {
+        if n > MAX_SPECIES {
+            return Err(LvError::TooLarge);
+        }
         let mut data = vec![0.0; n * n];
         for i in 0..n {
             data[i * n + i] = 1.0;
         }
-        Self { data, n }
+        Ok(Self { data, n })
     }
 
-    /// Create from a flat row-major slice. Panics if length != n*n.
-    pub fn from_slice(n: usize, data: &[f64]) -> Self {
-        assert_eq!(data.len(), n * n, "Data length must be n*n");
-        Self {
+    /// An n by n matrix from row-major data.
+    pub fn from_slice(n: usize, data: &[f64]) -> Result<Self, LvError> {
+        if n > MAX_SPECIES {
+            return Err(LvError::TooLarge);
+        }
+        if data.len() != n * n {
+            return Err(LvError::Dimension);
+        }
+        Ok(Self {
             data: data.to_vec(),
             n,
-        }
+        })
     }
 
-    /// Create from a 2D Vec. Panics if not square.
-    pub fn from_2d(rows: &[Vec<f64>]) -> Self {
-        let n = rows.len();
-        for row in rows {
-            assert_eq!(row.len(), n, "Matrix must be square");
+    pub fn from_2d(rows: &[Vec<f64>]) -> Result<Self, LvError> {
+        if rows.iter().any(|row| row.len() != rows.len()) {
+            return Err(LvError::Dimension);
         }
-        let mut data = Vec::with_capacity(n * n);
-        for row in rows {
-            data.extend_from_slice(row);
-        }
-        Self { data, n }
+        Self::from_slice(rows.len(), &rows.concat())
     }
 
-    /// Build a 2-species competition matrix from alpha values.
-    ///
-    /// Returns `[[1, alpha_12], [alpha_21, 1]]` (standard LV competition form).
     pub fn two_species(alpha_12: f64, alpha_21: f64) -> Self {
-        Self::from_2d(&[
-            vec![1.0, alpha_12],
-            vec![alpha_21, 1.0],
-        ])
+        Self {
+            data: vec![1.0, alpha_12, alpha_21, 1.0],
+            n: 2,
+        }
+    }
+
+    pub(crate) fn empty() -> Self {
+        Self {
+            data: Vec::new(),
+            n: 0,
+        }
     }
 
     /// Number of species (matrix dimension).
@@ -60,19 +68,31 @@ impl InteractionMatrix {
         self.n
     }
 
-    /// Get element at (i, j): effect of species j on species i.
+    /// Entry `(i, j)`; NaN outside the matrix.
     pub fn get(&self, i: usize, j: usize) -> f64 {
-        self.data[i * self.n + j]
+        if i < self.n && j < self.n {
+            self.data[i * self.n + j]
+        } else {
+            f64::NAN
+        }
     }
 
-    /// Set element at (i, j).
-    pub fn set(&mut self, i: usize, j: usize, val: f64) {
-        self.data[i * self.n + j] = val;
+    /// Set entry `(i, j)`; `false`, with no change, outside the matrix.
+    pub fn set(&mut self, i: usize, j: usize, val: f64) -> bool {
+        let inside = i < self.n && j < self.n;
+        if inside {
+            self.data[i * self.n + j] = val;
+        }
+        inside
     }
 
-    /// Get row i as a slice.
+    /// Row `i`; empty outside the matrix.
     pub fn row(&self, i: usize) -> &[f64] {
-        &self.data[i * self.n..(i + 1) * self.n]
+        if i < self.n {
+            &self.data[i * self.n..(i + 1) * self.n]
+        } else {
+            &[]
+        }
     }
 
     /// Check if the matrix is symmetric (A = A^T).
@@ -92,178 +112,35 @@ impl InteractionMatrix {
         true
     }
 
-    /// Compute eigenvalues of the matrix using the power method for the largest,
-    /// or full decomposition for small matrices (N <= 4).
+    /// The n eigenvalues, largest real part first.
     ///
-    /// For N=2, uses the analytical formula.
-    /// For N>2, uses iterative QR-like approach (simplified).
-    /// Returns eigenvalues sorted by real part (descending).
+    /// All are NaN when they could not be computed (an entry is not finite, or
+    /// the iteration did not settle).
     pub fn eigenvalues(&self) -> Vec<ComplexEigenvalue> {
-        if self.n == 0 {
-            return vec![];
-        }
-        if self.n == 1 {
-            return vec![ComplexEigenvalue {
-                real: self.data[0],
-                imag: 0.0,
-            }];
-        }
-        if self.n == 2 {
-            return self.eigenvalues_2x2();
-        }
-        // For larger matrices, use iterative Jacobi eigenvalue algorithm
-        // (works well for symmetric matrices, gives approximate results otherwise)
-        self.eigenvalues_jacobi()
-    }
-
-    /// Analytical eigenvalues for 2×2 matrix.
-    fn eigenvalues_2x2(&self) -> Vec<ComplexEigenvalue> {
-        let a = self.get(0, 0);
-        let b = self.get(0, 1);
-        let c = self.get(1, 0);
-        let d = self.get(1, 1);
-
-        let trace = a + d;
-        let det = a * d - b * c;
-        let disc = trace * trace - 4.0 * det;
-
-        if disc >= 0.0 {
-            let sqrt_disc = disc.sqrt();
-            let mut eigs = vec![
-                ComplexEigenvalue {
-                    real: (trace + sqrt_disc) / 2.0,
-                    imag: 0.0,
-                },
-                ComplexEigenvalue {
-                    real: (trace - sqrt_disc) / 2.0,
-                    imag: 0.0,
-                },
-            ];
-            eigs.sort_by(|a, b| b.real.partial_cmp(&a.real).unwrap_or(std::cmp::Ordering::Equal));
-            eigs
-        } else {
-            let sqrt_disc = (-disc).sqrt();
-            vec![
-                ComplexEigenvalue {
-                    real: trace / 2.0,
-                    imag: sqrt_disc / 2.0,
-                },
-                ComplexEigenvalue {
-                    real: trace / 2.0,
-                    imag: -sqrt_disc / 2.0,
-                },
-            ]
-        }
-    }
-
-    /// Jacobi eigenvalue algorithm for symmetric matrices. Falls back to
-    /// Gershgorin circle estimates for non-symmetric matrices.
-    fn eigenvalues_jacobi(&self) -> Vec<ComplexEigenvalue> {
-        if self.is_symmetric_tol(1e-10) {
-            self.eigenvalues_jacobi_symmetric()
-        } else {
-            // For non-symmetric, use Gershgorin circles as approximation
-            self.eigenvalues_gershgorin()
-        }
-    }
-
-    /// Jacobi eigenvalue algorithm for symmetric matrices.
-    fn eigenvalues_jacobi_symmetric(&self) -> Vec<ComplexEigenvalue> {
-        let n = self.n;
-        let mut a = self.data.clone();
-
-        for _ in 0..100 * n * n {
-            // Find largest off-diagonal element
-            let mut max_val = 0.0_f64;
-            let mut max_i = 0;
-            let mut max_j = 1;
-            for i in 0..n {
-                for j in (i + 1)..n {
-                    let v = a[i * n + j].abs();
-                    if v > max_val {
-                        max_val = v;
-                        max_i = i;
-                        max_j = j;
-                    }
-                }
-            }
-
-            if max_val < 1e-12 {
-                break;
-            }
-
-            // Compute rotation angle
-            let diff = a[max_j * n + max_j] - a[max_i * n + max_i];
-            let t = if diff.abs() < 1e-15 {
-                1.0
-            } else {
-                let theta = 2.0 * a[max_i * n + max_j] / diff;
-                1.0 / (theta.abs() + (1.0 + theta * theta).sqrt()).copysign(theta)
-            };
-            let c = 1.0 / (1.0 + t * t).sqrt();
-            let s = t * c;
-
-            // Apply rotation
-            for k in 0..n {
-                if k != max_i && k != max_j {
-                    let aki = a[k * n + max_i];
-                    let akj = a[k * n + max_j];
-                    a[k * n + max_i] = c * aki - s * akj;
-                    a[max_i * n + k] = c * aki - s * akj;
-                    a[k * n + max_j] = s * aki + c * akj;
-                    a[max_j * n + k] = s * aki + c * akj;
-                }
-            }
-
-            let aii = a[max_i * n + max_i];
-            let ajj = a[max_j * n + max_j];
-            let aij = a[max_i * n + max_j];
-
-            a[max_i * n + max_i] = c * c * aii - 2.0 * s * c * aij + s * s * ajj;
-            a[max_j * n + max_j] = s * s * aii + 2.0 * s * c * aij + c * c * ajj;
-            a[max_i * n + max_j] = 0.0;
-            a[max_j * n + max_i] = 0.0;
-        }
-
-        let mut eigs: Vec<ComplexEigenvalue> = (0..n)
-            .map(|i| ComplexEigenvalue {
-                real: a[i * n + i],
-                imag: 0.0,
-            })
+        let found = crate::eigen::eigenvalues(&self.data, self.n)
+            .unwrap_or_else(|| vec![(f64::NAN, f64::NAN); self.n]);
+        let mut eigs: Vec<ComplexEigenvalue> = found
+            .into_iter()
+            .map(|(real, imag)| ComplexEigenvalue { real, imag })
             .collect();
-        eigs.sort_by(|a, b| b.real.partial_cmp(&a.real).unwrap_or(std::cmp::Ordering::Equal));
-        eigs
-    }
-
-    /// Gershgorin circle estimates for eigenvalues.
-    fn eigenvalues_gershgorin(&self) -> Vec<ComplexEigenvalue> {
-        let mut eigs = Vec::new();
-        for i in 0..self.n {
-            let diag = self.get(i, i);
-            let radius: f64 = (0..self.n)
-                .filter(|&j| j != i)
-                .map(|j| self.get(i, j).abs())
-                .sum();
-            // Use diagonal element as estimate
-            eigs.push(ComplexEigenvalue {
-                real: diag,
-                imag: radius,
-            });
-        }
-        eigs.sort_by(|a, b| b.real.partial_cmp(&a.real).unwrap_or(std::cmp::Ordering::Equal));
+        eigs.sort_by(|a, b| b.real.total_cmp(&a.real).then(b.imag.total_cmp(&a.imag)));
         eigs
     }
 
     /// Check if all eigenvalues have the indicated sign pattern for stability.
     /// For a competition matrix to lead to stable coexistence, the matrix should
     /// be positive definite (all eigenvalues positive when considering -A).
+    /// Whether every eigenvalue has a positive real part (positive definite
+    /// when the matrix is symmetric).
     pub fn is_positive_definite(&self) -> bool {
         self.eigenvalues().iter().all(|e| e.real > 0.0)
     }
 
     /// Matrix-vector multiplication: result[i] = sum_j A[i][j] * v[j].
     pub fn mul_vec(&self, v: &[f64]) -> Vec<f64> {
-        assert_eq!(v.len(), self.n, "Vector dimension mismatch");
+        if v.len() != self.n {
+            return vec![f64::NAN; self.n];
+        }
         (0..self.n)
             .map(|i| {
                 let row = self.row(i);
@@ -319,7 +196,7 @@ mod tests {
 
     #[test]
     fn test_identity_matrix() {
-        let m = InteractionMatrix::identity(3);
+        let m = InteractionMatrix::identity(3).unwrap();
         assert_eq!(m.n(), 3);
         for i in 0..3 {
             for j in 0..3 {
@@ -343,7 +220,7 @@ mod tests {
 
     #[test]
     fn test_eigenvalues_2x2_identity() {
-        let m = InteractionMatrix::identity(2);
+        let m = InteractionMatrix::identity(2).unwrap();
         let eigs = m.eigenvalues();
         assert_eq!(eigs.len(), 2);
         assert!((eigs[0].real - 1.0).abs() < 1e-10);
@@ -355,7 +232,7 @@ mod tests {
         let m = InteractionMatrix::from_2d(&[
             vec![2.0, 1.0],
             vec![1.0, 3.0],
-        ]);
+        ]).unwrap();
         let eigs = m.eigenvalues();
         // Eigenvalues of [[2,1],[1,3]]: trace=5, det=5, disc=5
         // (5 ± sqrt(5))/2 ≈ 3.618, 1.382
@@ -370,7 +247,7 @@ mod tests {
         let m = InteractionMatrix::from_2d(&[
             vec![0.0, -1.0],
             vec![1.0, 0.0],
-        ]);
+        ]).unwrap();
         let eigs = m.eigenvalues();
         // Eigenvalues are ±i
         assert!(eigs[0].imag.abs() > 0.5); // has imaginary part
@@ -381,7 +258,7 @@ mod tests {
         let m = InteractionMatrix::from_2d(&[
             vec![1.0, 2.0],
             vec![3.0, 4.0],
-        ]);
+        ]).unwrap();
         let v = vec![1.0, 1.0];
         let result = m.mul_vec(&v);
         assert!((result[0] - 3.0).abs() < 1e-10);
@@ -393,20 +270,20 @@ mod tests {
         let m = InteractionMatrix::from_2d(&[
             vec![2.0, 1.0],
             vec![1.0, 2.0],
-        ]);
+        ]).unwrap();
         assert!(m.is_positive_definite());
 
         let m2 = InteractionMatrix::from_2d(&[
             vec![-1.0, 0.0],
             vec![0.0, -1.0],
-        ]);
+        ]).unwrap();
         assert!(!m2.is_positive_definite());
     }
 
     #[test]
     fn test_from_slice() {
         let data = [1.0, 0.5, 0.3, 1.0];
-        let m = InteractionMatrix::from_slice(2, &data);
+        let m = InteractionMatrix::from_slice(2, &data).unwrap();
         assert!((m.get(0, 1) - 0.5).abs() < 1e-10);
         assert!((m.get(1, 0) - 0.3).abs() < 1e-10);
     }

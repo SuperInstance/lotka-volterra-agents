@@ -28,6 +28,13 @@ impl EquilibriumFinder {
     /// Solves via Gaussian elimination with partial pivoting.
     pub fn find_coexistence(system: &LVSystem) -> EquilibriumResult {
         let n = system.n();
+        if !system.sizes_match() || n == 0 {
+            return EquilibriumResult {
+                populations: vec![f64::NAN; n],
+                feasible: false,
+                verified: false,
+            };
+        }
         let mut augmented = vec![0.0; n * (n + 1)];
 
         // Build augmented matrix [A | K]
@@ -39,6 +46,10 @@ impl EquilibriumFinder {
         }
 
         // Gaussian elimination with partial pivoting
+        let largest = augmented
+            .chunks(n + 1)
+            .flat_map(|row| &row[..n])
+            .fold(0.0_f64, |m, a| m.max(a.abs()));
         for col in 0..n {
             // Find pivot
             let mut max_row = col;
@@ -51,7 +62,7 @@ impl EquilibriumFinder {
                 }
             }
 
-            if max_val < 1e-14 {
+            if max_val <= 1e-12 * largest {
                 // Singular matrix - no unique equilibrium
                 return EquilibriumResult {
                     populations: vec![f64::NAN; n],
@@ -64,9 +75,7 @@ impl EquilibriumFinder {
             if max_row != col {
                 for j in 0..=n {
                     let (src, dst) = (max_row * (n + 1) + j, col * (n + 1) + j);
-                    let tmp = augmented[src];
-                    augmented[src] = augmented[dst];
-                    augmented[dst] = tmp;
+                    augmented.swap(src, dst);
                 }
             }
 
@@ -90,10 +99,8 @@ impl EquilibriumFinder {
         }
 
         // Check feasibility: all populations > 0
-        let feasible = populations.iter().all(|&p| p > 0.0 && p.is_finite());
-
-        // Verify: check that A * N* ≈ K
         let verified = Self::verify_equilibrium(system, &populations);
+        let feasible = verified && populations.iter().all(|&p| p > 0.0 && p.is_finite());
 
         EquilibriumResult {
             populations,
@@ -105,16 +112,16 @@ impl EquilibriumFinder {
     /// Verify that the equilibrium satisfies A*N = K within tolerance.
     pub fn verify_equilibrium(system: &LVSystem, equilibrium: &[f64]) -> bool {
         let n = system.n();
-        let tol = 1e-6;
-        for i in 0..n {
-            let sum: f64 = (0..n)
-                .map(|j| system.interactions.get(i, j) * equilibrium[j])
-                .sum();
-            if (sum - system.carrying_capacities[i]).abs() > tol {
-                return false;
-            }
+        if !system.sizes_match() || equilibrium.len() != n {
+            return false;
         }
-        true
+        (0..n).all(|i| {
+            let terms = (0..n).map(|j| system.interactions.get(i, j) * equilibrium[j]);
+            let k = system.carrying_capacities[i];
+            let size = terms.clone().map(f64::abs).sum::<f64>() + k.abs();
+            // False when anything is NaN or infinite.
+            size.is_finite() && (terms.sum::<f64>() - k).abs() <= 1e-9 * size
+        })
     }
 
     /// Compute the 2-species equilibrium using the known formula.
@@ -130,10 +137,7 @@ impl EquilibriumFinder {
     ///
     /// N1* = (K1 - alpha_12 * K2) / (1 - alpha_12 * alpha_21)
     /// N2* = (K2 - alpha_21 * K1) / (1 - alpha_12 * alpha_21)
-    pub fn two_species_equilibrium(
-        k1: f64, k2: f64,
-        alpha_12: f64, alpha_21: f64,
-    ) -> (f64, f64) {
+    pub fn two_species_equilibrium(k1: f64, k2: f64, alpha_12: f64, alpha_21: f64) -> (f64, f64) {
         let det = 1.0 - alpha_12 * alpha_21;
         if det.abs() < 1e-14 {
             return (f64::NAN, f64::NAN);
@@ -154,8 +158,9 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        )
+        .unwrap();
         let result = EquilibriumFinder::find_coexistence(&sys);
         assert!((result.populations[0] - 100.0).abs() < 1e-6);
         assert!(result.feasible);
@@ -212,12 +217,10 @@ mod tests {
             vec![1.0, 0.2, 0.1],
             vec![0.2, 1.0, 0.3],
             vec![0.1, 0.3, 1.0],
-        ]);
-        let sys = LVSystem::new(
-            vec![1.0, 1.0, 1.0],
-            vec![100.0, 100.0, 100.0],
-            interactions,
-        );
+        ])
+        .unwrap();
+        let sys =
+            LVSystem::new(vec![1.0, 1.0, 1.0], vec![100.0, 100.0, 100.0], interactions).unwrap();
         let result = EquilibriumFinder::find_coexistence(&sys);
         assert!(result.feasible);
         assert!(result.verified);

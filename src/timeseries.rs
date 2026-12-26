@@ -1,5 +1,6 @@
 //! Timeseries simulation of LV dynamics.
 
+use crate::error::{LvError, MAX_VALUES};
 use crate::lv_system::LVSystem;
 
 /// A single point in a timeseries.
@@ -28,70 +29,66 @@ impl Timeseries {
         Self { dt }
     }
 
-    /// Simulate for N generations, returning all sampled points.
-    pub fn simulate(&self, system: &LVSystem, initial: &[f64], generations: f64) -> Vec<TimeseriesPoint> {
+    /// Every step from 0 to `generations`; the last step is shortened to end
+    /// there exactly.
+    pub fn simulate(
+        &self,
+        system: &LVSystem,
+        initial: &[f64],
+        generations: f64,
+    ) -> Result<Vec<TimeseriesPoint>, LvError> {
         let mut points = Vec::new();
-        let mut current = initial.to_vec();
-        let steps = (generations / self.dt) as usize;
-
-        points.push(TimeseriesPoint {
-            t: 0.0,
-            populations: current.clone(),
-        });
-
-        for step in 1..=steps {
-            current = system.step_rk4(&current, self.dt);
+        self.run(system, initial, generations, |_, t, populations| {
             points.push(TimeseriesPoint {
-                t: step as f64 * self.dt,
-                populations: current.clone(),
+                t,
+                populations: populations.to_vec(),
             });
-        }
-
-        points
+        })?;
+        Ok(points)
     }
 
-    /// Simulate and sample at regular intervals (save memory for long runs).
+    /// Like [`Timeseries::simulate`], keeping about one point per
+    /// `sample_interval`, plus the first and last.
     pub fn simulate_sampled(
         &self,
         system: &LVSystem,
         initial: &[f64],
         generations: f64,
         sample_interval: f64,
-    ) -> Vec<TimeseriesPoint> {
+    ) -> Result<Vec<TimeseriesPoint>, LvError> {
+        if !(sample_interval.is_finite() && sample_interval > 0.0) {
+            return Err(LvError::BadValue);
+        }
+        let every = (sample_interval / self.dt).round().max(1.0) as usize;
         let mut points = Vec::new();
-        let mut current = initial.to_vec();
-        let steps = (generations / self.dt) as usize;
-        let sample_every = (sample_interval / self.dt).max(1.0) as usize;
-
-        points.push(TimeseriesPoint {
-            t: 0.0,
-            populations: current.clone(),
-        });
-
-        for step in 1..=steps {
-            current = system.step_rk4(&current, self.dt);
-            if step % sample_every == 0 || step == steps {
+        self.run(system, initial, generations, |step, t, populations| {
+            if step % every == 0 || t == generations {
                 points.push(TimeseriesPoint {
-                    t: step as f64 * self.dt,
-                    populations: current.clone(),
+                    t,
+                    populations: populations.to_vec(),
                 });
             }
-        }
-
-        points
+        })?;
+        Ok(points)
     }
 
-    /// Get the final populations after simulation.
-    pub fn final_populations(&self, system: &LVSystem, initial: &[f64], generations: f64) -> Vec<f64> {
-        let steps = (generations / self.dt) as usize;
-        let mut current = initial.to_vec();
-        for _ in 0..steps {
-            current = system.step_rk4(&current, self.dt);
-        }
-        current
+    pub fn final_populations(
+        &self,
+        system: &LVSystem,
+        initial: &[f64],
+        generations: f64,
+    ) -> Result<Vec<f64>, LvError> {
+        let mut last = Vec::new();
+        self.run(system, initial, generations, |_, t, populations| {
+            if t == generations {
+                last = populations.to_vec();
+            }
+        })?;
+        Ok(last)
     }
 
-    /// Check if populations converge to equilibrium within tolerance.
+    /// Whether the end state is within `tolerance` of `equilibrium`
+    /// (relative to the larger of 1 and each value). `false` on any error.
     pub fn converges(
         &self,
         system: &LVSystem,
@@ -100,32 +97,80 @@ impl Timeseries {
         equilibrium: &[f64],
         tolerance: f64,
     ) -> bool {
-        let final_pops = self.final_populations(system, initial, generations);
-        for i in 0..final_pops.len() {
-            let scale = equilibrium[i].abs().max(1.0);
-            if (final_pops[i] - equilibrium[i]).abs() / scale > tolerance {
-                return false;
+        match self.final_populations(system, initial, generations) {
+            Ok(end) => {
+                end.len() == equilibrium.len()
+                    && end
+                        .iter()
+                        .zip(equilibrium)
+                        .all(|(p, e)| (p - e).abs() / e.abs().max(1.0) <= tolerance)
             }
+            Err(_) => false,
         }
-        true
+    }
+
+    /// The number of steps for this request, if it is a reasonable one.
+    pub(crate) fn steps(&self, species: usize, generations: f64) -> Result<usize, LvError> {
+        if !(self.dt.is_finite() && self.dt > 0.0 && generations.is_finite() && generations >= 0.0)
+        {
+            return Err(LvError::BadValue);
+        }
+        let steps = (generations / self.dt - 1e-9).ceil().max(0.0);
+        if (steps + 1.0) * species.max(1) as f64 > MAX_VALUES as f64 {
+            return Err(LvError::TooLarge);
+        }
+        Ok(steps as usize)
+    }
+
+    fn run(
+        &self,
+        system: &LVSystem,
+        initial: &[f64],
+        generations: f64,
+        mut visit: impl FnMut(usize, f64, &[f64]),
+    ) -> Result<(), LvError> {
+        if !system.sizes_match() || initial.len() != system.n() {
+            return Err(LvError::Dimension);
+        }
+        if !initial.iter().all(|p| p.is_finite() && *p >= 0.0) {
+            return Err(LvError::BadValue);
+        }
+        let steps = self.steps(system.n(), generations)?;
+        let mut current = initial.to_vec();
+        visit(0, if steps == 0 { generations } else { 0.0 }, &current);
+        for step in 1..=steps {
+            let t = if step == steps {
+                generations
+            } else {
+                step as f64 * self.dt
+            };
+            let dt = t - (step - 1) as f64 * self.dt;
+            current = system.step_rk4(&current, dt);
+            if !current.iter().all(|p| p.is_finite()) {
+                return Err(LvError::Diverged);
+            }
+            visit(step, t, &current);
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interaction_matrix::InteractionMatrix;
     use crate::equilibrium::EquilibriumFinder;
+    use crate::interaction_matrix::InteractionMatrix;
 
     #[test]
     fn test_single_species_converges() {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        )
+        .unwrap();
         let ts = Timeseries::new(0.01);
-        let final_pops = ts.final_populations(&sys, &[10.0], 50.0);
+        let final_pops = ts.final_populations(&sys, &[10.0], 50.0).unwrap();
         assert!((final_pops[0] - 100.0).abs() < 1.0);
     }
 
@@ -133,7 +178,7 @@ mod tests {
     fn test_simulate_length() {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 0.5, 0.5);
         let ts = Timeseries::new(0.1);
-        let points = ts.simulate(&sys, &[10.0, 10.0], 10.0);
+        let points = ts.simulate(&sys, &[10.0, 10.0], 10.0).unwrap();
         // 10/0.1 = 100 steps + initial = 101 points
         assert_eq!(points.len(), 101);
     }
@@ -142,7 +187,7 @@ mod tests {
     fn test_sampled_timeseries() {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 0.5, 0.5);
         let ts = Timeseries::new(0.01);
-        let points = ts.simulate_sampled(&sys, &[10.0, 10.0], 10.0, 1.0);
+        let points = ts.simulate_sampled(&sys, &[10.0, 10.0], 10.0, 1.0).unwrap();
         // Should have ~11 points (0, 1, 2, ..., 10) plus final
         assert!(points.len() >= 10);
         assert!(points.len() <= 12);
@@ -160,7 +205,7 @@ mod tests {
     fn test_two_species_timeseries_convergence() {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 0.5, 0.5);
         let ts = Timeseries::new(0.01);
-        let final_pops = ts.final_populations(&sys, &[10.0, 20.0], 100.0);
+        let final_pops = ts.final_populations(&sys, &[10.0, 20.0], 100.0).unwrap();
         let expected = 100.0 / 1.5;
         assert!((final_pops[0] - expected).abs() < 1.0);
         assert!((final_pops[1] - expected).abs() < 1.0);
@@ -171,10 +216,11 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        )
+        .unwrap();
         let ts = Timeseries::new(0.1);
-        let points = ts.simulate(&sys, &[10.0], 20.0);
+        let points = ts.simulate(&sys, &[10.0], 20.0).unwrap();
         // Starting below K, should monotonically increase (for logistic growth)
         for i in 1..points.len() {
             assert!(points[i].populations[0] >= points[i - 1].populations[0] - 0.1);

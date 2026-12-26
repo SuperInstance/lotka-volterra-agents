@@ -1,7 +1,9 @@
 //! Perturbation testing and resilience scoring.
 
-use crate::lv_system::LVSystem;
 use crate::equilibrium::EquilibriumFinder;
+use crate::error::LvError;
+use crate::lv_system::LVSystem;
+use crate::timeseries::Timeseries;
 
 /// Result of a perturbation test.
 #[derive(Clone, Debug)]
@@ -53,143 +55,92 @@ impl PerturbationTest {
         }
     }
 
-    /// Run a perturbation test: displace populations and measure recovery.
-    ///
-    /// Applies a multiplicative perturbation to each species and simulates
-    /// forward, tracking when (if ever) the system returns within tolerance
-    /// of the equilibrium.
-    pub fn run(&self, system: &LVSystem) -> PerturbationResult {
-        let eq_result = EquilibriumFinder::find_coexistence(system);
-
-        if !eq_result.feasible {
-            return PerturbationResult {
-                perturbed: vec![],
-                recovered: vec![],
-                equilibrium: vec![],
-                max_deviation: f64::NAN,
-                recovery_time: None,
-                resilience_score: 0.0,
-                recovered_successfully: false,
-            };
+    /// Push the coexistence point by `magnitude` (alternating up and down) and
+    /// watch whether it comes back.
+    pub fn run(&self, system: &LVSystem) -> Result<PerturbationResult, LvError> {
+        if !(0.0..1.0).contains(&self.magnitude) {
+            return Err(LvError::BadValue);
         }
-
-        let eq = &eq_result.populations;
-        let n = system.n();
-
-        // Apply perturbation: multiply each by (1 + magnitude) with alternating signs
-        let perturbed: Vec<f64> = (0..n)
-            .map(|i| {
+        let eq = equilibrium(system)?;
+        let displacement: Vec<f64> = eq
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
                 let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
-                (eq[i] * (1.0 + sign * self.magnitude)).max(0.01)
+                e * sign * self.magnitude
             })
             .collect();
-
-        // Simulate and track recovery
-        let mut current = perturbed.clone();
-        let mut max_deviation = 0.0_f64;
-        let mut recovery_time: Option<f64> = None;
-        let steps = (self.max_time / self.dt) as usize;
-
-        for step in 0..steps {
-            let t = step as f64 * self.dt;
-
-            // Check deviation
-            let max_rel_dev: f64 = (0..n)
-                .map(|i| {
-                    let dev = (current[i] - eq[i]).abs();
-                    let scale = eq[i].abs().max(1.0);
-                    dev / scale
-                })
-                .fold(0.0_f64, |a, b| a.max(b));
-
-            if max_rel_dev > max_deviation {
-                max_deviation = max_rel_dev;
-            }
-
-            // Check if recovered
-            if max_rel_dev < self.tolerance && recovery_time.is_none() {
-                recovery_time = Some(t);
-                break;
-            }
-
-            current = system.step_rk4(&current, self.dt);
-        }
-
-        let recovered_successfully = recovery_time.is_some();
-        let resilience_score = match recovery_time {
-            Some(t) => 1.0 / (1.0 + t),
-            None => 0.0,
-        };
-
-        PerturbationResult {
-            perturbed,
-            recovered: current,
-            equilibrium: eq.clone(),
-            max_deviation,
-            recovery_time,
-            resilience_score,
-            recovered_successfully,
-        }
+        self.follow(system, eq, &displacement)
     }
 
-    /// Run a custom perturbation with a specific displacement vector.
-    pub fn run_custom(&self, system: &LVSystem, displacement: &[f64]) -> PerturbationResult {
-        let eq_result = EquilibriumFinder::find_coexistence(system);
-        if !eq_result.feasible {
-            return PerturbationResult {
-                perturbed: vec![],
-                recovered: vec![],
-                equilibrium: vec![],
-                max_deviation: f64::NAN,
-                recovery_time: None,
-                resilience_score: 0.0,
-                recovered_successfully: false,
-            };
+    /// The same with a given displacement. Every displaced population must
+    /// stay positive.
+    pub fn run_custom(
+        &self,
+        system: &LVSystem,
+        displacement: &[f64],
+    ) -> Result<PerturbationResult, LvError> {
+        self.follow(system, equilibrium(system)?, displacement)
+    }
+
+    /// Deviations are relative to each equilibrium population. The system has
+    /// recovered if it is within `tolerance` at `max_time`; `recovery_time` is
+    /// when it last came inside.
+    fn follow(
+        &self,
+        system: &LVSystem,
+        eq: Vec<f64>,
+        displacement: &[f64],
+    ) -> Result<PerturbationResult, LvError> {
+        if displacement.len() != eq.len() {
+            return Err(LvError::Dimension);
         }
-
-        let eq = &eq_result.populations;
-        let perturbed: Vec<f64> = (0..system.n())
-            .map(|i| (eq[i] + displacement[i]).max(0.01))
-            .collect();
-
-        let mut current = perturbed.clone();
-        let mut max_deviation = 0.0_f64;
-        let mut recovery_time: Option<f64> = None;
-        let steps = (self.max_time / self.dt) as usize;
-
-        for step in 0..steps {
-            let t = step as f64 * self.dt;
-            let max_rel_dev: f64 = (0..system.n())
-                .map(|i| (current[i] - eq[i]).abs() / eq[i].abs().max(1.0))
-                .fold(0.0_f64, |a, b| a.max(b));
-
-            if max_rel_dev > max_deviation {
-                max_deviation = max_rel_dev;
-            }
-
-            if max_rel_dev < self.tolerance && recovery_time.is_none() {
-                recovery_time = Some(t);
-                break;
-            }
-
-            current = system.step_rk4(&current, self.dt);
+        let perturbed: Vec<f64> = eq.iter().zip(displacement).map(|(e, d)| e + d).collect();
+        if !(self.tolerance > 0.0 && perturbed.iter().all(|p| p.is_finite() && *p > 0.0)) {
+            return Err(LvError::BadValue);
         }
-
-        let recovered_successfully = recovery_time.is_some();
-        let resilience_score = match recovery_time {
-            Some(t) => 1.0 / (1.0 + t),
-            None => 0.0,
+        let steps = Timeseries::new(self.dt).steps(eq.len(), self.max_time)?;
+        let deviation = |p: &[f64]| {
+            p.iter()
+                .zip(&eq)
+                .fold(0.0_f64, |m, (p, e)| m.max((p - e).abs() / e))
         };
-
-        PerturbationResult {
+        let mut current = perturbed.clone();
+        let mut max_deviation = deviation(&current);
+        let mut inside_since = (max_deviation < self.tolerance).then_some(0.0);
+        for step in 1..=steps {
+            current = system.step_rk4(&current, self.dt);
+            if !current.iter().all(|p| p.is_finite()) {
+                return Err(LvError::Diverged);
+            }
+            let now = deviation(&current);
+            max_deviation = max_deviation.max(now);
+            if now >= self.tolerance {
+                inside_since = None;
+            } else if inside_since.is_none() {
+                inside_since = Some(step as f64 * self.dt);
+            }
+        }
+        // A push that never left the tolerance shows nothing either way.
+        let recovery_time = inside_since.filter(|_| max_deviation >= self.tolerance);
+        Ok(PerturbationResult {
             perturbed,
             recovered: current,
-            equilibrium: eq.clone(),
+            equilibrium: eq,
             max_deviation,
             recovery_time,
-            resilience_score,
-            recovered_successfully,
-        }
+            resilience_score: recovery_time.map_or(0.0, |t| 1.0 / (1.0 + t)),
+            recovered_successfully: recovery_time.is_some(),
+        })
+    }
+}
+
+fn equilibrium(system: &LVSystem) -> Result<Vec<f64>, LvError> {
+    let found = EquilibriumFinder::find_coexistence(system);
+    if found.feasible {
+        Ok(found.populations)
+    } else {
+        Err(LvError::NoCoexistence)
     }
 }
 
@@ -203,10 +154,11 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        )
+        .unwrap();
         let test = PerturbationTest::new(0.2);
-        let result = test.run(&sys);
+        let result = test.run(&sys).unwrap();
         assert!(result.recovered_successfully);
         assert!(result.resilience_score > 0.0);
     }
@@ -215,7 +167,7 @@ mod tests {
     fn test_two_species_recovery() {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 0.5, 0.5);
         let test = PerturbationTest::new(0.1);
-        let result = test.run(&sys);
+        let result = test.run(&sys).unwrap();
         assert!(result.recovered_successfully);
     }
 
@@ -223,7 +175,7 @@ mod tests {
     fn test_perturbed_values() {
         let sys = LVSystem::two_species(1.0, 1.0, 100.0, 100.0, 0.5, 0.5);
         let test = PerturbationTest::new(0.2);
-        let result = test.run(&sys);
+        let result = test.run(&sys).unwrap();
         let eq = 100.0 / 1.5;
         // Species 0 gets +20%, species 1 gets -20%
         assert!((result.perturbed[0] - eq * 1.2).abs() < 1e-6);
@@ -235,8 +187,8 @@ mod tests {
         let sys_slow = LVSystem::two_species(0.5, 0.5, 100.0, 100.0, 0.5, 0.5);
         let sys_fast = LVSystem::two_species(2.0, 2.0, 100.0, 100.0, 0.5, 0.5);
         let test = PerturbationTest::new(0.1);
-        let slow = test.run(&sys_slow);
-        let fast = test.run(&sys_fast);
+        let slow = test.run(&sys_slow).unwrap();
+        let fast = test.run(&sys_fast).unwrap();
         // Faster growth should recover sooner
         assert!(fast.recovery_time.unwrap() < slow.recovery_time.unwrap());
     }
@@ -246,10 +198,11 @@ mod tests {
         let sys = LVSystem::new(
             vec![1.0],
             vec![100.0],
-            InteractionMatrix::identity(1),
-        );
+            InteractionMatrix::identity(1).unwrap(),
+        )
+        .unwrap();
         let test = PerturbationTest::default();
-        let result = test.run_custom(&sys, &[10.0]);
+        let result = test.run_custom(&sys, &[10.0]).unwrap();
         assert!(result.recovered_successfully);
         assert!((result.perturbed[0] - 110.0).abs() < 1e-6);
     }

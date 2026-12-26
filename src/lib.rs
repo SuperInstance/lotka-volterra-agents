@@ -7,18 +7,25 @@
 //! interaction matrix construction, equilibrium finding, stability analysis,
 //! perturbation testing, timeseries simulation, and phase portrait computation.
 
+mod eigen;
+mod equilibrium;
+mod error;
 mod interaction_matrix;
 mod lv_system;
-mod equilibrium;
-mod stability;
 mod perturbation;
-mod timeseries;
 mod phase_portrait;
+mod stability;
+mod timeseries;
 
+pub use equilibrium::{EquilibriumFinder, EquilibriumResult};
+pub use error::{LvError, MAX_SPECIES, MAX_VALUES};
 pub use interaction_matrix::InteractionMatrix;
 pub use lv_system::LVSystem;
-pub use equilibrium::{EquilibriumFinder, EquilibriumResult};
-pub use stability::{StabilityAnalyzer, StabilityReport};
-pub use perturbation::{PerturbationTest, PerturbationResult};
-pub use timeseries::{Timeseries, TimeseriesPoint};
+pub use perturbation::{PerturbationResult, PerturbationTest};
 pub use phase_portrait::PhasePortrait;
+pub use stability::{StabilityAnalyzer, StabilityReport};
+pub use timeseries::{Timeseries, TimeseriesPoint};
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

@@ -75,9 +75,7 @@ impl EquilibriumFinder {
             if max_row != col {
                 for j in 0..=n {
                     let (src, dst) = (max_row * (n + 1) + j, col * (n + 1) + j);
-                    let tmp = augmented[src];
-                    augmented[src] = augmented[dst];
-                    augmented[dst] = tmp;
+                    augmented.swap(src, dst);
                 }
             }
 

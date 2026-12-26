@@ -15,7 +15,7 @@ In agent ecology, each "species" is a **strategy** (algorithm, policy, or behavi
 
 The generalized Lotka-Volterra competition model for N species:
 
-```
+```text
 dN_i/dt = r_i · N_i · (1 - Σ_j α_ij · N_j / K_i)
 ```
 
@@ -30,7 +30,7 @@ Where:
 **Coexistence equilibrium:** At equilibrium, `A · N* = K`, where A is the interaction matrix. Solving this linear system gives the equilibrium populations.
 
 **For 2 symmetric species with equal K:**
-```
+```text
 N* = K / (1 + α)
 ```
 
